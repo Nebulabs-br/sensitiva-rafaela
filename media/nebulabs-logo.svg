@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="title desc">
+  <title id="title">Assinatura horizontal da Nebulabs</title>
+  <desc id="desc">Símbolo N em fluxo acompanhado do nome Nebulabs.</desc>
+  <style>
+    @font-face { font-family: 'Manrope'; src: url('fonts/Manrope-Variable.ttf') format('truetype'); font-weight: 200 800; }
+  </style>
+  <defs>
+    <linearGradient id="flow" x1="108" y1="408" x2="397" y2="87" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#012159"/>
+      <stop offset="0.52" stop-color="#04409C"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+    <g id="mark">
+      <path d="M112 397 C113 324 111 238 134 158 C143 127 167 119 185 143 C211 179 225 285 263 326 C283 347 309 338 326 307 C352 259 361 185 375 125" fill="none" stroke="url(#flow)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M390 69 C396 97 415 116 443 122 C415 128 396 147 390 175 C384 147 365 128 337 122 C365 116 384 97 390 69Z" fill="#04409C"/>
+    </g>
+  </defs>
+  <g transform="translate(28 -2) scale(.625)"><use href="#mark"/></g>
+  <text x="340" y="210" font-family="Manrope, Segoe UI, Arial, sans-serif" font-size="150" font-weight="760" letter-spacing="-5" fill="#012159">Nebulabs</text>
+</svg>
