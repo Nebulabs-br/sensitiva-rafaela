@@ -182,6 +182,11 @@ reduceMotion.addEventListener("change", () => {
 });
 
 const photos = [...gallery.children];
+const galleryStrip = document.createElement("div");
+galleryStrip.className = "gallery-strip";
+galleryStrip.append(...photos);
+gallery.append(galleryStrip);
+gallery.classList.add("gallery-enhanced");
 for (const photo of photos) {
   const duplicate = photo.cloneNode();
   duplicate.tabIndex = -1;
@@ -189,33 +194,73 @@ for (const photo of photos) {
   duplicateImage.alt = "";
   duplicate.append(duplicateImage);
   duplicate.setAttribute("aria-hidden", "true");
-  gallery.append(duplicate);
+  galleryStrip.append(duplicate);
 }
+const gallerySpeed = .035;
 let cycleWidth = 0;
+let galleryWidth = 0;
 let inView = false;
 let manuallyPaused = reduceMotion.matches;
 let interacting = false;
-let animation = 0;
-let lastTime = 0;
-let fraction = 0;
+let galleryMotion;
+let galleryPointerHeld = false;
+let galleryTouching = false;
+let galleryResumeTimer;
 
-function advanceGallery(time) {
-  const distance = fraction + Math.min(time - lastTime, 50) * .035;
-  const pixels = Math.floor(distance);
-  fraction = distance - pixels;
-  lastTime = time;
-  gallery.scrollLeft = (gallery.scrollLeft + pixels) % cycleWidth;
-  animation = requestAnimationFrame(advanceGallery);
+function stopGalleryMotion() {
+  if (!galleryMotion) return;
+  const duration = cycleWidth / gallerySpeed;
+  const offset = ((Number(galleryMotion.currentTime) || 0) % duration) * gallerySpeed;
+  const position = gallery.scrollLeft + offset;
+  galleryMotion.cancel();
+  galleryMotion = null;
+  galleryStrip.classList.remove("is-moving");
+  gallery.scrollLeft = position % cycleWidth;
 }
 function refreshGallery() {
-  cancelAnimationFrame(animation);
   const label = manuallyPaused ? "Reproduzir movimento da galeria" : "Pausar movimento da galeria";
   galleryToggle.setAttribute("aria-label", label);
   galleryToggle.title = label;
   galleryToggle.firstElementChild.textContent = manuallyPaused ? "▶" : "Ⅱ";
-  if (!cycleWidth || !inView || manuallyPaused || interacting || document.hidden || gallery.matches(":focus-within") || document.querySelector("#photo-dialog[open]")) return;
-  lastTime = performance.now();
-  animation = requestAnimationFrame(advanceGallery);
+  if (!cycleWidth || !inView || manuallyPaused || interacting || document.hidden || gallery.matches(":focus-within") || document.querySelector("#photo-dialog[open]")) {
+    stopGalleryMotion();
+    return;
+  }
+  if (galleryMotion) return;
+  // Fractional, compositor-driven movement replaces integer scrollLeft writes.
+  // Native scrolling takes over whenever the visitor touches or focuses the gallery.
+  const position = gallery.scrollLeft % cycleWidth;
+  galleryStrip.classList.add("is-moving");
+  galleryMotion = galleryStrip.animate([
+    { transform: "translate3d(0,0,0)" },
+    { transform: "translate3d(-" + cycleWidth + "px,0,0)" }
+  ], { duration: cycleWidth / gallerySpeed, iterations: Infinity, easing: "linear" });
+  galleryMotion.pause();
+  galleryMotion.currentTime = position / gallerySpeed;
+  gallery.scrollLeft = 0;
+  galleryMotion.play();
+}
+function measureGallery() {
+  const width = gallery.clientWidth;
+  if (width === galleryWidth && cycleWidth) return;
+  stopGalleryMotion();
+  galleryWidth = width;
+  const style = getComputedStyle(gallery);
+  const available = width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const gap = parseFloat(style.columnGap);
+  const cardWidth = innerWidth <= 650 ? available * .82 : (available - gap * 2) / 3.25;
+  gallery.style.setProperty("--gallery-card-width", cardWidth + "px");
+  cycleWidth = galleryStrip.children[photos.length].getBoundingClientRect().left - photos[0].getBoundingClientRect().left;
+  refreshGallery();
+}
+function resumeAfterGalleryTouch() {
+  clearTimeout(galleryResumeTimer);
+  galleryResumeTimer = setTimeout(() => {
+    if (galleryPointerHeld) return;
+    galleryTouching = false;
+    interacting = false;
+    refreshGallery();
+  }, 450);
 }
 galleryToggle.hidden = false;
 galleryToggle.addEventListener("click", () => {
@@ -227,13 +272,32 @@ gallery.addEventListener("pointerenter", event => {
   interacting = true;
   refreshGallery();
 });
-gallery.addEventListener("pointerdown", () => { interacting = true; refreshGallery(); });
-function endInteraction() { interacting = false; refreshGallery(); }
-gallery.addEventListener("pointerleave", endInteraction);
-gallery.addEventListener("pointercancel", endInteraction);
-gallery.addEventListener("pointerup", event => {
-  if (event.pointerType !== "mouse") endInteraction();
+gallery.addEventListener("pointerdown", event => {
+  clearTimeout(galleryResumeTimer);
+  galleryPointerHeld = true;
+  galleryTouching = event.pointerType !== "mouse";
+  interacting = true;
+  refreshGallery();
 });
+gallery.addEventListener("pointerleave", event => {
+  if (event.pointerType !== "mouse" || galleryPointerHeld) return;
+  interacting = false;
+  refreshGallery();
+});
+function releaseGalleryPointer(event) {
+  if (!galleryPointerHeld) return;
+  galleryPointerHeld = false;
+  if (event.pointerType !== "mouse") resumeAfterGalleryTouch();
+  else if (!gallery.matches(":hover")) {
+    interacting = false;
+    refreshGallery();
+  }
+}
+window.addEventListener("pointerup", releaseGalleryPointer);
+window.addEventListener("pointercancel", releaseGalleryPointer);
+gallery.addEventListener("scroll", () => {
+  if (galleryTouching && !galleryPointerHeld) resumeAfterGalleryTouch();
+}, { passive: true });
 gallery.addEventListener("focusin", refreshGallery);
 gallery.addEventListener("focusout", () => requestAnimationFrame(refreshGallery));
 document.addEventListener("visibilitychange", refreshGallery);
@@ -241,14 +305,27 @@ reduceMotion.addEventListener("change", () => {
   manuallyPaused = reduceMotion.matches;
   refreshGallery();
 });
+let galleryResizeFrame = 0;
 new ResizeObserver(() => {
-  cycleWidth = gallery.children[photos.length].offsetLeft - photos[0].offsetLeft;
-  refreshGallery();
+  cancelAnimationFrame(galleryResizeFrame);
+  galleryResizeFrame = requestAnimationFrame(measureGallery);
 }).observe(gallery);
+measureGallery();
 new IntersectionObserver(([entry]) => {
   inView = entry.isIntersecting;
   refreshGallery();
 }).observe(gallery);
+const galleryPreload = new IntersectionObserver(([entry]) => {
+  if (!entry.isIntersecting) return;
+  galleryPreload.disconnect();
+  // Prepare only web thumbnails; original full-size photos still load on click.
+  for (const image of galleryStrip.querySelectorAll("img")) {
+    image.decoding = "async";
+    image.fetchPriority = "low";
+    image.loading = "eager";
+  }
+}, { rootMargin: "400px 0px" });
+galleryPreload.observe(gallery);
 
 const photoDialog = document.querySelector("#photo-dialog");
 const fullPhoto = photoDialog.querySelector(".photo-full");
@@ -313,52 +390,86 @@ compactRituals.addEventListener("change", () => {
 
 const journey = document.querySelector(".journey-track");
 const journeySteps = [...journey.querySelectorAll(".journey-step")];
+const journeyProgressLayer = document.createElement("li");
+journeyProgressLayer.className = "journey-progress";
+journeyProgressLayer.setAttribute("aria-hidden", "true");
+journeyProgressLayer.setAttribute("role", "presentation");
+const journeyFill = document.createElement("span");
+journeyFill.className = "journey-fill";
+const journeySpark = document.createElement("span");
+journeySpark.className = "journey-spark";
+journeyProgressLayer.append(journeyFill, journeySpark);
+journey.append(journeyProgressLayer);
 journey.classList.add("enhanced");
 let journeyFrame = 0;
+let journeyMeasureFrame = 0;
 let journeyProgress = 0;
 let journeyTarget = 0;
 let journeyTime = 0;
+let journeyHeight = 1;
+let journeyComplete = false;
 let markerProgress = [];
+const journeyRevealed = new Set();
 
 function renderJourney() {
-  journey.style.setProperty("--progress", journeyProgress * 100 + "%");
+  journeyFill.style.transform = "scaleY(" + journeyProgress + ")";
+  journeySpark.style.transform = "translate3d(0," + journeyProgress * journeyHeight + "px,0) rotate(45deg)";
   journeySteps.forEach((step, index) => {
-    if (journeyProgress + .0001 >= markerProgress[index]) step.classList.add("revealed");
+    if (!journeyRevealed.has(index) && journeyProgress + .0001 >= markerProgress[index]) {
+      journeyRevealed.add(index);
+      step.classList.add("revealed");
+    }
   });
+  journeyComplete = journeyRevealed.size === journeySteps.length;
 }
-
 function advanceJourney(time) {
   const elapsed = Math.min(time - journeyTime, 50);
   journeyTime = time;
   journeyProgress = Math.min(journeyTarget, journeyProgress + elapsed * .00065);
   renderJourney();
   journeyFrame = journeyProgress < journeyTarget ? requestAnimationFrame(advanceJourney) : 0;
+  journeyProgressLayer.classList.toggle("is-moving", Boolean(journeyFrame));
 }
-
 function measureJourney() {
-  const bounds = journey.getBoundingClientRect();
-  markerProgress = journeySteps.map(step => {
-    const marker = step.querySelector(".journey-marker").getBoundingClientRect();
-    return (marker.top + marker.height / 2 - bounds.top) / bounds.height;
-  });
+  journeyMeasureFrame = 0;
+  const top = journey.getBoundingClientRect().top;
   const finalMarker = markerProgress[markerProgress.length - 1];
-  const readingProgress = Math.max(0, Math.min(finalMarker, (innerHeight * .64 - bounds.top) / bounds.height));
-  journeyTarget = Math.min(finalMarker, Math.max(journeyTarget, readingProgress));
-  journeySteps.forEach((step, index) => {
-    if (step.classList.contains("revealed")) journeyProgress = Math.max(journeyProgress, markerProgress[index]);
-  });
-  if (reduceMotion.matches) journeyProgress = journeyTarget = finalMarker;
+  const readingProgress = Math.max(0, Math.min(finalMarker, (innerHeight * .64 - top) / journeyHeight));
+  journeyTarget = Math.max(journeyTarget, readingProgress);
+  if (reduceMotion.matches || journeyComplete) journeyProgress = journeyTarget = finalMarker;
   renderJourney();
   if (!journeyFrame && journeyProgress < journeyTarget) {
     journeyTime = performance.now();
+    journeyProgressLayer.classList.add("is-moving");
     journeyFrame = requestAnimationFrame(advanceJourney);
   }
 }
-window.addEventListener("scroll", measureJourney, { passive: true });
-window.addEventListener("resize", measureJourney);
-reduceMotion.addEventListener("change", measureJourney);
-new ResizeObserver(measureJourney).observe(journey);
-measureJourney();
+function scheduleJourneyMeasure() {
+  if (!journeyComplete && !journeyMeasureFrame) journeyMeasureFrame = requestAnimationFrame(measureJourney);
+}
+function measureJourneyGeometry() {
+  const bounds = journey.getBoundingClientRect();
+  journeyHeight = bounds.height || 1;
+  markerProgress = journeySteps.map(step => {
+    const marker = step.querySelector(".journey-marker").getBoundingClientRect();
+    return (marker.top + marker.height / 2 - bounds.top) / journeyHeight;
+  });
+  const finalMarker = markerProgress[markerProgress.length - 1];
+  journeyProgress = Math.min(journeyProgress, finalMarker);
+  journeyTarget = Math.min(journeyTarget, finalMarker);
+  for (const index of journeyRevealed) journeyProgress = Math.max(journeyProgress, markerProgress[index]);
+  measureJourney();
+}
+window.addEventListener("scroll", scheduleJourneyMeasure, { passive: true });
+let journeyResizeFrame = 0;
+function scheduleJourneyGeometry() {
+  cancelAnimationFrame(journeyResizeFrame);
+  journeyResizeFrame = requestAnimationFrame(measureJourneyGeometry);
+}
+window.addEventListener("resize", scheduleJourneyGeometry);
+reduceMotion.addEventListener("change", measureJourneyGeometry);
+new ResizeObserver(scheduleJourneyGeometry).observe(journey);
+measureJourneyGeometry();
 
 const dateBadge = document.querySelector(".schedule-date");
 const today = new Date();
